@@ -455,7 +455,7 @@ extension MEPlayerItem {
                 let time = mainClock().time
                 var increase = Int64(seekTime + startTime.seconds - time.seconds)
                 var seekFlags = options.seekFlags
-                let timeStamp: Int64
+                var timeStamp: Int64
                 if seekByBytes {
                     seekFlags |= AVSEEK_FLAG_BYTE
                     if let bitRate = formatCtx?.pointee.bit_rate {
@@ -478,8 +478,24 @@ extension MEPlayerItem {
                     increase *= Int64(AV_TIME_BASE)
                     timeStamp = Int64(time.seconds) * Int64(AV_TIME_BASE) + increase
                 }
-                let seekMin = increase > 0 ? timeStamp - increase + 2 : Int64.min
-                let seekMax = increase < 0 ? timeStamp - increase - 2 : Int64.max
+                var seekMin = increase > 0 ? timeStamp - increase + 2 : Int64.min
+                var seekMax = increase < 0 ? timeStamp - increase - 2 : Int64.max
+                // KOK Player: an accurate seek must start from the keyframe at
+                // or before the target. With the range above, a forward seek
+                // leaves avformat_seek_file free to pick the keyframe *after*
+                // the target (it seeks forward when max_ts is unbounded), and
+                // the timestamp is truncated to whole seconds besides, so a
+                // forward seek overshot by up to a GOP and the frames dropped
+                // up to `seekTime` could never bring it back. Bounding max_ts at
+                // the exact target makes FFmpeg seek backward to a keyframe and
+                // the decoder walk forward to the target, as backward seeks
+                // already did. Inaccurate seeks keep the stock range, so a
+                // forward nudge still always moves forward.
+                if options.isAccurateSeek, !seekByBytes {
+                    timeStamp = Int64((seekToTime + startTime.seconds) * Double(AV_TIME_BASE))
+                    seekMin = Int64.min
+                    seekMax = timeStamp
+                }
                 // can not seek to key frame
                 let seekStartTime = CACurrentMediaTime()
                 var result = avformat_seek_file(formatCtx, -1, seekMin, timeStamp, seekMax, seekFlags)
