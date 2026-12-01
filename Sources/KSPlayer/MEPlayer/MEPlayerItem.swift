@@ -337,6 +337,13 @@ extension MEPlayerItem {
                 coreStream.pointee.discard = AVDISCARD_ALL
                 if let assetTrack = FFmpegAssetTrack(stream: coreStream) {
                     if assetTrack.mediaType == .subtitle {
+                        // KOK Player: SubtitleDecode subtracts `startTime` from
+                        // every cue, and the playback clock it is compared with
+                        // counts from the file's start, not the subtitle
+                        // stream's. A stream that starts later than the file
+                        // (a Blu-ray PGS track at 2.92 s, say) showed every line
+                        // that much early. Give it the file's start instead.
+                        assetTrack.startTime = startTime
                         let subtitle = SyncPlayerItemTrack<SubtitleFrame>(mediaType: .subtitle, frameCapacity: 255, options: options)
                         assetTrack.subtitle = subtitle
                         allPlayerItemTracks.append(subtitle)
